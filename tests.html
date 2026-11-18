@@ -1024,6 +1024,22 @@ const TESTS = {
     svg.dispatchEvent(new MouseEvent("dblclick", at(first().y + first().h)));
     T.ok(!lane().fixed && first().rows > used, "automatic again, with spare rows");
   },
+  "A lane whose name is written across can be as short as its name's lines": () => {
+    // with sub-lanes the names are written across the wide head, so a long name needs only two or three lines, not its length
+    const p = blankProject(); p.timeline = { start: "2027-01-01", end: "2027-06-30" };
+    const long = newLane(p, "Armstrong Rd Station Entrance & Precinct"), cores = newLane(p, "Construct Lift Cores");
+    addSubLane(p, cores.id);
+    Object.assign(long, { minRows: 1, fixed: true });
+    p.page.fill = false;
+    loadDoc(p, null);
+    const ln = LAY.lanes.find(x => x.l.id === long.id);
+    T.ok(ln.h < laneTitleLen(long.name), `shorter than the name's length (${ln.h.toFixed(0)} < ${laneTitleLen(long.name).toFixed(0)})`);
+    T.ok(Math.abs(ln.h - Math.max(G.rowH + G.pad * 2, laneTitleH(long))) < 1, "one row, or the lines of its name");
+    // a lane on its own sheet without sub-lanes still has its name upright, so keeps the room for it
+    const q = blankProject(); q.timeline = p.timeline; const solo = newLane(q, "Armstrong Rd Station Entrance & Precinct"); Object.assign(solo, { minRows: 1, fixed: true }); q.page.fill = false;
+    loadDoc(q, null);
+    T.ok(LAY.lanes[0].h >= laneTitleLen(solo.name), "an upright name keeps its length");
+  },
   "Timeline down the centre: lanes above and below one band, and they cross over when moved": async () => {
     loadDoc(seedProject(), null);
     const n = P.lanes.length;

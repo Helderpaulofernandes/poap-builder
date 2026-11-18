@@ -1327,7 +1327,7 @@ function layout(opts) {
   for (const l of P.lanes) {
     if (centre && midTop === null && laneBelow(l)) { midTop = y; y += midBandH(); }
     const rows = laneRows(l, opts.spare) + ((opts.addRows && opts.addRows.get(l.id)) || 0);   // + empty rows that fill the page
-    const h = Math.max(rows * G.rowH + G.pad * 2, laneTitleLen(l.name) + 14);   // tall enough for the vertical title
+    const h = Math.max(rows * G.rowH + G.pad * 2, laneTitleH(l));   // tall enough for its name, as it's drawn
     lanes.push({ l, y, h, rows, ...rowMaps(l.id) }); y += h;
   }
   if (!lanes.length) y += 70;
@@ -1934,6 +1934,20 @@ function titleLines(name, maxW) {
   return best.lines;
 }
 /* the shortest lane height that still fits the title (on up to three lines) */
+/* the height a lane needs for its name, the way the lane heads draw it (see draw): across, only its lines of text;
+   upright, the name's length (an upright sub-lane name wraps into the columns it has) */
+function laneTitleH(l) {
+  const g = laneGroupOf(P, l), x0 = g ? GROUP_W : 0, w = G.headW - x0;
+  if (g && l.upright) {
+    const lh = 9 * 1.2, cols = Math.max(1, Math.floor((w - 4) / lh)), words = l.name.split(/\s+/).map(t => textW(t, 9, 600));
+    return Math.max(Math.max(...words), textW(l.name, 9, 600) / cols) + 14;
+  }
+  if (g || hasSubLanes(P)) {
+    const fs = g ? 9 : 9.5, lines = wrapText(g ? l.name : l.name.toUpperCase(), w - 12, fs, g ? 600 : 700);
+    return lines.length * fs * 1.2 + 8;
+  }
+  return laneTitleLen(l.name) + 14;
+}
 function laneTitleLen(name) {
   const lines = titleLines(name, 0);
   return Math.max(...lines.map(s => textW(s, TITLE.size, TITLE.weight)));
