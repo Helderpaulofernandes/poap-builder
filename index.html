@@ -284,6 +284,7 @@ aside h2:first-child { margin-top: 0; }
 .logo-editor canvas:active { cursor: grabbing; }
 .logo-slot .thumb { width: 92px; height: 34px; border: 1px dashed var(--line); border-radius: 3px; background: #FFFFFF; display: grid; place-items: center; overflow: hidden; color: #8794A6; font-size: 10px; }
 .logo-slot .thumb img { max-width: 100%; max-height: 100%; }
+#chart[data-edge] { cursor: row-resize; }
 .pagetabs { display: flex; gap: 2px; align-items: flex-end; flex-wrap: wrap; margin: 0 auto 6px; }
 .ptab { border: 1px solid var(--line); border-bottom: none; background: var(--panel, #1D2B40); color: inherit; padding: 5px 12px; border-radius: 6px 6px 0 0; font: inherit; font-size: 12.5px; cursor: pointer; opacity: .75; }
 .ptab[aria-selected="true"] { opacity: 1; background: var(--accent, #F37021); color: #FFFFFF; border-color: var(--accent, #F37021); font-weight: 600; }
@@ -1296,6 +1297,13 @@ function findSel() {
 function laneRows(l, spare) {
   const max = P.items.filter(i => i.lane === l.id).reduce((m, i) => Math.max(m, i.row + (isContainer(P, i) ? spanOf(i) - 1 : 0)), -1);
   return Math.max(l.minRows || 1, max + 1 - hiddenRows(P, l.id).size + (spare ? 1 : 0));
+}
+const usedRows = l => laneRows({ ...l, minRows: 1 });
+/* the bottom edge of a lane under the pointer (within a few screen pixels): dragging it sets the lane's height */
+function laneEdgeAt(e, p) {
+  if (!LAY || !LAY.lanes.length) return null;
+  const r = $("chart").getBoundingClientRect(), tol = 5 * LAY.W / r.width;
+  return LAY.lanes.find(ln => Math.abs(p.y - (ln.y + ln.h)) <= tol) || null;
 }
 /* stored row -> displayed row for a lane, and back */
 function rowMaps(laneId) {
@@ -2462,12 +2470,14 @@ function drawPage(svg, extra = {}) {
       // More rows: the spacing stays as chosen and each lane gets empty rows, shared by its size; only the last part of a row is spread
       // a lane already taller than its rows (for its title) first fills that height with rows, which costs no space
       const free = new Map(L.lanes.map(ln => [ln.l.id, Math.max(0, Math.floor((ln.h - G.pad * 2) / baseRow) - ln.rows)]));
-      const extra = Math.floor(slack / baseRow), share = L.lanes.map(ln => [ln.l.id, extra * ln.rows / rowsTotal]);
+      // a lane sized by hand (dragging its bottom edge, or Fixed in its panel) keeps its rows: the others share the spare ones
+      const flex = L.lanes.filter(ln => !ln.l.fixed), flexRows = flex.reduce((n, ln) => n + ln.rows, 0);
+      const extra = flexRows ? Math.floor(slack / baseRow) : 0, share = flex.map(ln => [ln.l.id, extra * ln.rows / flexRows]);
       const add = new Map(share.map(([id, x]) => [id, Math.floor(x)]));
       let rest = extra - [...add.values()].reduce((a, b) => a + b, 0);
       for (const [id] of [...share].sort((a, b) => (b[1] % 1) - (a[1] % 1))) { if (rest-- <= 0) break; add.set(id, add.get(id) + 1); }
       // the free rows count towards a lane's share when it gets one, so its height only grows by what's left of the share
-      for (const [id, f] of free) add.set(id, Math.max(f, add.get(id)));
+      for (const [id, f] of free) add.set(id, Math.max(f, add.get(id) || 0));
       opts.addRows = add;
     } else G.rowH = baseRow + slack / rowsTotal;
     try {
@@ -2595,6 +2605,11 @@ $("chart").addEventListener("pointerdown", e => {
   const id = t.getAttribute("data-id") || t.closest("[data-id]")?.getAttribute("data-id");
   const head = t.getAttribute("data-lanehead") || t.closest("[data-lanehead]")?.getAttribute("data-lanehead");
   const ghead = t.getAttribute("data-lanegroup") || t.closest("[data-lanegroup]")?.getAttribute("data-lanegroup");
+  const edge = !id && laneEdgeAt(e, p);
+  if (edge) {   // a lane's bottom edge: drag it up or down to set the lane's height in rows; double-click for automatic
+    drag = { laneEdge: edge, rows: edge.rows, min: usedRows(edge.l), moved: false };
+    e.preventDefault(); return;
+  }
   if (id && t.getAttribute("data-part") === "toggle") {   // the arrow beside a summary's title
     sel = { type: "item", id };
     commit(p => { const c = p.items.find(i => i.id === id); c.collapsed = !c.collapsed; }, true);
@@ -2691,7 +2706,25 @@ function linkTarget(e) {
   return null;
 }
 window.addEventListener("pointermove", e => {
-  if (!drag) return;
+  if (!drag) {   // over a lane's bottom edge: the resize cursor
+    const svg = $("chart"); if (!svg || !LAY || !e.target || !svg.contains(e.target)) return;
+    const on = !e.target.closest("[data-id]") && !!laneEdgeAt(e, svgPt(e));
+    if (on !== !!svg.dataset.edge) { if (on) svg.dataset.edge = "1"; else delete svg.dataset.edge; }
+    return;
+  }
+  if (drag.laneEdge) {   // the new bottom edge, snapped to whole rows, with the row count beside it
+    const ln = drag.laneEdge, p = svgPt(e), rowH = LAY.rowH;
+    drag.rows = Math.max(drag.min, Math.min(60, Math.round((p.y - ln.y - G.pad * 2) / rowH)));
+    drag.moved = drag.moved || drag.rows !== ln.rows;
+    const svg = $("chart"); let ghost = svg.querySelector("#edgeGhost"); if (!ghost) ghost = el("g", { id: "edgeGhost", "pointer-events": "none" }, svg);
+    ghost.innerHTML = "";
+    const y = ln.y + drag.rows * rowH + G.pad * 2;
+    el("line", { x1: 0, x2: LAY.W, y1: y, y2: y, stroke: BRAND.orange, "stroke-width": 2, "stroke-dasharray": "6 3" }, ghost);
+    const lab = `${drag.rows} row${drag.rows === 1 ? "" : "s"}${drag.rows === drag.min ? " (fits its items)" : ""}`;
+    el("rect", { x: G.headW + 6, y: y - 17, width: textW(lab, 10, 700) + 12, height: 15, rx: 3, fill: BRAND.orange }, ghost);
+    el("text", { x: G.headW + 12, y: y - 6, "font-size": 10, "font-weight": 700, fill: "#FFFFFF", "font-family": "Montserrat, Arial" }, ghost, lab);
+    return;
+  }
   if (drag.box) {   // selection box, with what it touches outlined as you go
     const p = svgPt(e);
     if (!drag.moved && Math.abs(p.x - drag.x0) < 4 && Math.abs(p.y - drag.y0) < 4) return;
@@ -2769,6 +2802,14 @@ window.addEventListener("pointermove", e => {
 function rowCenter(o) { const ln = LAY.lanes.find(x => x.l.id === o.lane); return ln ? ln.y + G.pad + ln.toView(o.row) * LAY.rowH + LAY.rowH / 2 : 0; }
 window.addEventListener("pointerup", e => {
   if (!drag) return;
+  if (drag.laneEdge) {
+    const d = drag; drag = null; $("chart").querySelector("#edgeGhost")?.remove();
+    if (!d.moved) return;
+    sel = { type: "lane", id: d.laneEdge.l.id }; MULTI.clear();
+    commit(p => { const l = p.lanes.find(x => x.id === d.laneEdge.l.id); if (l) { l.minRows = d.rows; l.fixed = true; } }, true);
+    toast(`${d.laneEdge.l.name}: ${d.rows} rows. Spare space on the page goes to the other lanes. Double-click the edge to make it automatic again.`, 5000);
+    return;
+  }
   if (drag.box) {
     const d = drag; drag = null; $("chart").querySelector("#boxGhost")?.remove();
     if (!d.moved) { if (!d.add) { sel = null; MULTI.clear(); wantSelTab = false; render(); renderSide(); } return; }
@@ -2800,7 +2841,13 @@ window.addEventListener("pointerup", e => {
   drag = null;
 });
 $("chart").addEventListener("dblclick", e => {
-  const p = svgPt(e); if (p.x < G.headW || e.target.closest("[data-id]")) return;
+  const p = svgPt(e), edge = !e.target.closest("[data-id]") && laneEdgeAt(e, p);
+  if (edge) {   // a lane's bottom edge: back to automatic (its items' rows, plus spare rows when the page is filled)
+    if (!edge.l.fixed && (edge.l.minRows || 1) <= 1) return;
+    commit(q => { const l = q.lanes.find(x => x.id === edge.l.id); if (l) { delete l.fixed; l.minRows = 1; } }, true);
+    return toast(`${edge.l.name}: automatic height again.`, 3000);
+  }
+  if (p.x < G.headW || e.target.closest("[data-id]")) return;
   if (p.y < LAY.bodyTop || p.y > LAY.bodyBottom) return;
   const s = slotAt(p.y); if (!s) return;
   if (showMode() === "planned") return toast("This is the planned programme. Switch Show to Actual to add activities.", 3500);
@@ -3229,7 +3276,9 @@ function renderSideInner() {
           <input id="lColour" type="color" value="${safeCol(cur.colour)}" title="Custom colour" aria-label="Custom lane colour" ${custom ? 'style="outline:2px solid var(--fg)"' : ""}></div>
       </div>
       <div class="preview">Title <i style="background:${safeCol(laneHeader(cur.colour))}"></i> Bars <i style="background:${safeCol(laneBar(cur.colour))}"></i></div>
-      <div class="f"><label for="lRows">Minimum rows</label><input id="lRows" type="number" min="1" max="30" value="${cur.minRows || 1}"></div>
+      <div class="f"><label for="lRows">${cur.fixed ? "Rows" : "Minimum rows"}</label><input id="lRows" type="number" min="1" max="60" value="${cur.minRows || 1}"></div>
+      <label class="check"><input type="checkbox" id="lFixed" ${cur.fixed ? "checked" : ""}> Fixed height: no spare rows when the page is filled</label>
+      <p class="note">Or drag the lane's bottom edge on the sheet; double-click the edge to make it automatic again.</p>
       <div class="actions">
         <button class="btn" id="lUp" ${canMoveLane(P, cur, -1) ? "" : "disabled"}>Move up</button>
         <button class="btn" id="lDown" ${canMoveLane(P, cur, 1) ? "" : "disabled"}>Move down</button>
@@ -3251,7 +3300,8 @@ function renderSideInner() {
     $("lName").onchange = e => upd(l => l.name = e.target.value || "Lane");
     side.querySelectorAll(".sw").forEach(b => b.onclick = () => upd(l => l.colour = b.dataset.c));
     $("lColour").onchange = e => upd(l => l.colour = e.target.value.toUpperCase());
-    $("lRows").onchange = e => upd(l => l.minRows = Math.max(1, Math.min(30, +e.target.value || 1)));
+    $("lRows").onchange = e => upd(l => l.minRows = Math.max(1, Math.min(60, +e.target.value || 1)));
+    $("lFixed").onchange = e => upd(l => { if (e.target.checked) { l.fixed = true; l.minRows = Math.max(l.minRows || 1, usedRows(l)); } else delete l.fixed; });
     const move = d => commit(p => moveLane(p, cur.id, d), true);
     $("lGroup").onchange = e => commit(p => { const l = p.lanes.find(x => x.id === cur.id), g = (p.laneGroups || []).find(x => x.id === e.target.value); if (g) { l.group = g.id; l.colour = g.colour; } else delete l.group; }, true);
     side.querySelectorAll("[data-lside]").forEach(b => b.onclick = () => commit(p => setLaneSide(p, p.lanes.find(l => l.id === cur.id), b.dataset.lside === "below"), true));
@@ -4491,8 +4541,8 @@ function buildExcelBlob(paged) {   // with several pages: the page in view (a wo
   ws["!cols"] = [10,44,13,26,11,11,9,9,6,9,9,8,10,9,9,13,13,24,14].map(w => ({ wch: w }));
   ws["!autofilter"] = { ref: `A1:S${rowsOut.length}` };
   XLSX.utils.book_append_sheet(wb, ws, "Program");
-  const lanes = XLSX.utils.aoa_to_sheet([["LaneName","Order","Colour","MinRows","Group","GroupColour","NameText","Side"]].concat(P.lanes.map((l,i) => { const g = laneGroupOf(P, l); return [l.name, i+1, l.colour, l.minRows || 1, g ? g.name : "", g ? g.colour : "", l.upright ? "Upright" : "", laneBelow(l) ? "Below" : ""]; })));
-  lanes["!cols"] = [{ wch: 28 }, { wch: 7 }, { wch: 10 }, { wch: 9 }, { wch: 24 }, { wch: 11 }, { wch: 10 }, { wch: 8 }];
+  const lanes = XLSX.utils.aoa_to_sheet([["LaneName","Order","Colour","MinRows","Group","GroupColour","NameText","Side","Height"]].concat(P.lanes.map((l,i) => { const g = laneGroupOf(P, l); return [l.name, i+1, l.colour, l.minRows || 1, g ? g.name : "", g ? g.colour : "", l.upright ? "Upright" : "", laneBelow(l) ? "Below" : "", l.fixed ? "Fixed" : "Auto"]; })));
+  lanes["!cols"] = [{ wch: 28 }, { wch: 7 }, { wch: 10 }, { wch: 9 }, { wch: 24 }, { wch: 11 }, { wch: 10 }, { wch: 8 }, { wch: 8 }];
   XLSX.utils.book_append_sheet(wb, lanes, "Lanes");
   // (the type exactly as it is, in "More"; the columns before it are for reading and hand edits)
   const styles = XLSX.utils.aoa_to_sheet([["StyleName","Behaviour","Shape","DefaultFill","DefaultStroke","LegendLabel","Opacity","TagDuration","TagPosition","TagAlign","TagSize","TagStyle","TagColour","TagTextColour","More"]].concat(P.styles.map(s => {
@@ -4561,7 +4611,7 @@ function parseWorkbook(buf) {
   const lsh = wb.Sheets["Lanes"];
   if (lsh) {
     const la = XLSX.utils.sheet_to_json(lsh, { defval: null }).map(x => Object.fromEntries(Object.entries(x).map(([k, v]) => [k.trim().toLowerCase(), v])));
-    lanes = la.filter(x => x.lanename).sort((a,b) => (+a.order || 0) - (+b.order || 0)).map(x => ({ name: String(x.lanename).trim(), colour: hex(x.colour) || hex(x.headerfill) || hex(x.fillhex), minRows: +x.minrows || 0, group: x.group != null && String(x.group).trim() ? String(x.group).trim() : "", groupColour: hex(x.groupcolour), upright: /^up/i.test(String(x.nametext ?? "").trim()), below: /^below/i.test(String(x.side ?? "").trim()) }));
+    lanes = la.filter(x => x.lanename).sort((a,b) => (+a.order || 0) - (+b.order || 0)).map(x => ({ name: String(x.lanename).trim(), colour: hex(x.colour) || hex(x.headerfill) || hex(x.fillhex), minRows: +x.minrows || 0, fixed: x.height == null ? undefined : /^fix/i.test(String(x.height).trim()), group: x.group != null && String(x.group).trim() ? String(x.group).trim() : "", groupColour: hex(x.groupcolour), upright: /^up/i.test(String(x.nametext ?? "").trim()), below: /^below/i.test(String(x.side ?? "").trim()) }));
   }
   let meta = {}, timeline = null, page = null, fromTool = false, progress, view = "", brand = null;
   const psh = wb.Sheets["Project"];
@@ -4813,6 +4863,7 @@ function previewImport(parsed, fname, paged) {
             const l = pageLanes(p).find(x => key(x.name) === key(sl.name)) || p.lanes.find(x => x.id === laneFor(sl.name));
             if (sl.colour) l.colour = sl.colour;
             if (sl.minRows) l.minRows = sl.minRows;
+            if (sl.fixed === true) l.fixed = true; else if (sl.fixed === false) delete l.fixed;
             // its group, by name: made when it isn't there yet
             if (sl.group) {
               let g = (p.laneGroups || []).find(x => key(x.name) === key(sl.group));

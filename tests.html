@@ -996,6 +996,34 @@ const TESTS = {
     const q = clone(p); q.page.fillBy = "space"; loadDoc(q, null);
     T.eq(PLAN.L.lanes.map(ln => ln.rows), [1, 2, 3], "taller rows add none");
   },
+  "Drag a lane's bottom edge to set its height; the spare rows go to the other lanes": async () => {
+    // three lanes of two bars each: the page fill gives them all spare rows
+    const p = blankProject(); p.timeline = { start: "2027-01-01", end: "2027-06-30" };
+    ["North", "Middle", "South"].forEach(n => { const l = newLane(p, n); [0, 1].forEach(r => p.items.push({ id: n + r, name: n + " work " + r, style: "BAR", lane: l.id, start: "2027-02-01", end: "2027-03-01", status: "Active", row: r, fill: "", stroke: "" })); });
+    loadDoc(p, null);
+    const i = LAY.lanes.findIndex(ln => ln.rows > usedRows(ln.l)); T.ok(i >= 0, "a lane with spare rows from the page fill");
+    const first = () => LAY.lanes[i], others = () => LAY.lanes.filter((_, j) => j !== i).reduce((n, ln) => n + ln.rows, 0), lane = () => P.lanes.find(l => l.id === first().l.id);
+    const used = usedRows(first().l), before = others();
+    T.ok(first().rows > used, `the page fill gave the first lane spare rows (${first().rows}, its items use ${used})`);
+    const svg = $("chart"), r = svg.getBoundingClientRect(), k = r.width / LAY.W;
+    const at = y => ({ clientX: r.left + (G.headW + 40) * k, clientY: r.top + y * k, bubbles: true, pointerId: 1 });
+    // drag the edge up past its items: it stops at the rows they use
+    svg.dispatchEvent(new PointerEvent("pointerdown", at(first().y + first().h)));
+    T.ok(svg.querySelector("#edgeGhost") === null, "nothing drawn until it moves");
+    window.dispatchEvent(new PointerEvent("pointermove", at(first().y + 2)));
+    T.ok(/rows? \(fits its items\)/.test(svg.querySelector("#edgeGhost").textContent), "the guide shows the row count");
+    window.dispatchEvent(new PointerEvent("pointerup", at(first().y + 2)));
+    T.eq([lane().fixed, lane().minRows], [true, used], "the lane is fixed at the rows its items use");
+    T.eq(first().rows, used, "no spare rows in it");
+    T.ok(others() > before, `the other lanes took them (${before} → ${others()} rows)`);
+    T.ok(PLAN.L.H * PLAN.k > PLAN.availH * .98, "the page is still full");
+    // the Lanes sheet keeps the setting
+    const rows = XLSX.utils.sheet_to_json(XLSX.read(await buildExcelBlob().arrayBuffer()).Sheets["Lanes"]);
+    T.eq(rows.find(x => x.LaneName === lane().name).Height, "Fixed", "Excel: Height column");
+    // double-click the edge: automatic again
+    svg.dispatchEvent(new MouseEvent("dblclick", at(first().y + first().h)));
+    T.ok(!lane().fixed && first().rows > used, "automatic again, with spare rows");
+  },
   "Timeline down the centre: lanes above and below one band, and they cross over when moved": async () => {
     loadDoc(seedProject(), null);
     const n = P.lanes.length;
