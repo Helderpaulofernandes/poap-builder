@@ -1965,8 +1965,15 @@ const CAPTION_FONT = 6.6, STAGE_FONT = 7.6;   // captions under possession tiles
 const ABOVE_FONT = 7.5;
 /* a bar with Show start and/or Show finish ticked (under its dates): those dates after its name, in lighter type, as a
    milestone shows its date. showDates (both) is from before the two were separate. */
+/* Show start / Show finish: the bar's own choice (true or false) if it has one, otherwise its type's */
+const showsDate = (i, k) => i.showDates ? true : i[k] !== undefined ? !!i[k] : !!styleOf(P, i.style)[k];
+/* set a bar's choice: the same as its type means it follows its type again */
+function setShowsDate(i, k, on) {
+  if (i.showDates) { i.showStart = i.showFinish = true; delete i.showDates; }
+  if (on === !!styleOf(P, i.style)[k]) delete i[k]; else i[k] = on;
+}
 const barDates = i => {
-  const s = i.showStart || i.showDates, f = i.showFinish || i.showDates;
+  const s = showsDate(i, "showStart"), f = showsDate(i, "showFinish");
   return s && f ? fmt(i.start) + (i.end !== i.start ? " – " + fmt(i.end) : "") : s ? fmt(i.start) : f ? fmt(i.end) : "";
 };
 const barLabelW = (i, fs = 9, fw = 500) => { const d = barDates(i); return textW(i.name, fs, fw) + (d ? textW("  " + d, fs - .5, 400) : 0); };
@@ -3177,13 +3184,9 @@ function renderMultiSide(side) {
     if (v === "auto") delete x.labelMode; else x.labelMode = v;
   }));
   for (const [id, k] of [["mxShowS", "showStart"], ["mxShowF", "showFinish"]]) if ($(id)) {
-    const on = b => b[k] || b.showDates, box = $(id);
+    const on = b => showsDate(b, k), box = $(id);
     box.checked = bars.every(on); box.indeterminate = bars.some(on) && !bars.every(on);
-    box.onchange = e => each(x => {
-      if (!bars.some(b => b.id === x.id)) return;
-      if (x.showDates) { x.showStart = x.showFinish = true; delete x.showDates; }
-      if (e.target.checked) x[k] = true; else delete x[k];
-    });
+    box.onchange = e => each(x => { if (bars.some(b => b.id === x.id)) setShowsDate(x, k, e.target.checked); });
   }
   $("mxFill").onchange = e => each(x => { x.fill = e.target.value.toUpperCase(); });
   $("mxReset").onclick = () => each(x => { x.fill = ""; x.stroke = ""; });
@@ -3223,9 +3226,10 @@ function renderSideInner() {
         ${ms ? "" : `<div class="f"><label for="iEnd">Finish</label><input id="iEnd" type="date" value="${esc(cur.end)}"></div>`}
       </div>
       ${ms || isContainer(P, cur) ? "" : `<div class="row2">
-        <label class="check"><input type="checkbox" id="iShowS" ${cur.showStart || cur.showDates ? "checked" : ""}> Show on sheet</label>
-        <label class="check"><input type="checkbox" id="iShowF" ${cur.showFinish || cur.showDates ? "checked" : ""}> Show on sheet</label>
-      </div>`}
+        <label class="check"><input type="checkbox" id="iShowS" ${showsDate(cur, "showStart") ? "checked" : ""}> Show on sheet</label>
+        <label class="check"><input type="checkbox" id="iShowF" ${showsDate(cur, "showFinish") ? "checked" : ""}> Show on sheet</label>
+      </div>
+      ${cur.showStart !== undefined || cur.showFinish !== undefined ? `<p class="note">Set on this bar. <a href="#" id="iShowType">Same as its type</a></p>` : ""}`}
       ${ms ? "" : `<p class="note">${dur} calendar days</p>`}
       <div class="row2">
         <div class="f"><label for="iStyle">Style</label><select id="iStyle">${P.styles.filter(s => s.behaviour !== "Curtain").map(s => `<option value="${esc(s.name)}" ${s.name === cur.style ? "selected" : ""}>${esc(s.notes || s.name)}</option>`).join("")}</select></div>
@@ -3808,10 +3812,8 @@ function itemExtras(cur) {
 function bindItemExtras(cur) {
   const upd = f => commit(p => f(p.items.find(i => i.id === cur.id)), true);
   $("side").querySelectorAll("button[data-label]").forEach(b => b.onclick = () => upd(x => { if (b.dataset.label === "auto") delete x.labelMode; else x.labelMode = b.dataset.label; }));
-  for (const [id, k] of [["iShowS", "showStart"], ["iShowF", "showFinish"]]) if ($(id)) $(id).onchange = e => upd(x => {
-    if (x.showDates) { x.showStart = x.showFinish = true; delete x.showDates; }
-    if (e.target.checked) x[k] = true; else delete x[k];
-  });
+  for (const [id, k] of [["iShowS", "showStart"], ["iShowF", "showFinish"]]) if ($(id)) $(id).onchange = e => upd(x => setShowsDate(x, k, e.target.checked));
+  if ($("iShowType")) $("iShowType").onclick = e => { e.preventDefault(); upd(x => { delete x.showStart; delete x.showFinish; delete x.showDates; }); };
   if ($("iParent")) $("iParent").onchange = e => upd(x => {
     const g = P.items.find(i => i.id === e.target.value);
     if (isContainer(P, x)) {   // an umbrella: into the bottom of the box, its stages along with it (the box grows to fit)
@@ -4025,6 +4027,9 @@ function renderTypeSide(side, s) {
     <div class="f"><label for="sLabel">Name (shown in legend${curtain ? " and as the default tag" : ""})</label><input id="sLabel" value="${esc(s.notes)}"></div>
     <div class="f"><label for="sShape">${curtain ? "Shading" : "Shape"}</label><select id="sShape">${kind.shapes().map(([k, n]) => `<option value="${k}" ${k === s.shape ? "selected" : ""}>${n}</option>`).join("")}</select></div>
     ${bar ? `<label class="check"><input type="checkbox" id="sLane" ${s.fill ? "" : "checked"}> Use the lane colour</label>` : ""}
+    ${bar && !/^container/.test(s.shape) ? `<div class="f"><label>Dates after the name, on the sheet</label><div style="display:flex;gap:14px">
+      <label class="check"><input type="checkbox" id="sShowS" ${s.showStart ? "checked" : ""}> Start</label><label class="check"><input type="checkbox" id="sShowF" ${s.showFinish ? "checked" : ""}> Finish</label></div>
+      <p class="note">For every bar of this type. A bar can still be changed on its own, under its dates.</p></div>` : ""}
     <label class="check" title="List this type in the legend at the foot of the sheet (when something on the sheet uses it)"><input type="checkbox" id="sLegend" ${s.legend !== false ? "checked" : ""}> Show in the legend</label>
     ${bar && !s.fill && s.legend !== false ? `<p class="note">Bars in the lane colour are left out of the legend: give the type its own colour to list it.</p>` : ""}
     ${curtain ? `<div class="f"><label for="sOpacity">Shading: <span id="sPct">${pct}%</span></label><input id="sOpacity" type="range" min="0" max="70" step="1" value="${pct}" style="accent-color:${safeCol(s.fill)}"></div>
@@ -4065,6 +4070,7 @@ function renderTypeSide(side, s) {
   $("sFill").onchange = e => upd(x => x.fill = e.target.value.toUpperCase());
   $("sStroke").onchange = e => upd(x => x.stroke = e.target.value.toUpperCase());
   if ($("sLane")) $("sLane").onchange = e => upd(x => x.fill = e.target.checked ? "" : (x.fill || "#B7C9A8"));
+  for (const [id, k] of [["sShowS", "showStart"], ["sShowF", "showFinish"]]) if ($(id)) $(id).onchange = e => upd(x => { if (e.target.checked) x[k] = true; else delete x[k]; });
   $("sCode").onchange = e => {
     const v = e.target.value.trim().replace(/\s+/g, "_");
     if (!v || P.styles.some(x => x !== s && x.name.toLowerCase() === v.toLowerCase())) { toast(v ? `${v} is already used by another type.` : "The code can't be empty."); renderSide(); return; }

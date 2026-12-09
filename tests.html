@@ -1057,6 +1057,16 @@ const TESTS = {
     // several at once
     selectItems(["A", "B"]); T.ok($("mxShowS").indeterminate, "A has its start shown and B not: mixed");
     tick("mxShowF", true); T.ok(T.item("B").showFinish && /20-Apr-27/.test(label("B").textContent), "B's finish shows");
+    // the type sets it for all its bars; a bar's own choice wins, and "Same as its type" undoes it
+    for (const id of ["A", "B"]) { const x = T.item(id); delete x.showStart; delete x.showFinish; }
+    sel = { type: "style", id: "BAR" }; renderSide();
+    tick("sShowF", true);
+    T.ok(/12-Mar-27/.test(label("A").textContent) && /20-Apr-27/.test(label("B").textContent), "the type shows every bar's finish");
+    sel = { type: "item", id: "A" }; renderSide();
+    T.ok($("iShowF").checked && !$("iShowType"), "the bar's box follows its type");
+    tick("iShowF", false); T.eq([T.item("A").showFinish, label("A").textContent], [false, "A"], "one bar turned off");
+    $("iShowType").onclick({ preventDefault() {} }); T.ok(!("showFinish" in T.item("A")) && /12-Mar-27/.test(label("A").textContent), "back to its type");
+    sel = { type: "style", id: "BAR" }; renderSide(); tick("sShowF", false);
     // a programme saved with the older single tick box shows both
     const p = clone(P); p.items.find(i => i.id === "B").showDates = true; delete p.items.find(i => i.id === "B").showFinish;
     loadDoc(p, null); T.eq([T.item("B").showStart, T.item("B").showFinish, "showDates" in T.item("B")], [true, true, false], "Show dates becomes both");
