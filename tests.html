@@ -892,7 +892,7 @@ const TESTS = {
       await keepDraft(true); hadDraft = true;
       await showStartScreen();
       T.ok(document.querySelector('.startscreen [data-start="draft"]'), "the unsaved work is offered");
-      T.ok(document.querySelector('.startscreen [data-start="draft"]').classList.contains("primary"), "first choice");
+      if (canPickFiles) T.ok(document.querySelector('.startscreen [data-start="draft"]').classList.contains("primary"), "first choice");   // a browser that can't save to files has no saved file to continue
     } finally {
       T.clean(); document.querySelectorAll(".startscreen").forEach(x => x.remove()); hadDraft = false;
       await idbSet("drafts", keep); await idbSet("doc", keepDoc);
@@ -1039,6 +1039,25 @@ const TESTS = {
     const q = blankProject(); q.timeline = p.timeline; const solo = newLane(q, "Armstrong Rd Station Entrance & Precinct"); Object.assign(solo, { minRows: 1, fixed: true }); q.page.fill = false;
     loadDoc(q, null);
     T.ok(LAY.lanes[0].h >= laneTitleLen(solo.name), "an upright name keeps its length");
+  },
+  "A bar can show its dates after its name": async () => {
+    T.mini([["A", "2027-02-01", "2027-03-12"], ["B", "2027-04-01", "2027-04-20"]]);
+    const label = id => [...document.querySelectorAll("#chart text")].find(x => x.textContent.startsWith(id + "  ") || x.textContent === id);
+    T.eq(label("A").textContent, "A", "no dates until it's ticked");
+    sel = { type: "item", id: "A" }; renderSide();
+    const box = $("iDates"); T.ok(box && !box.checked, "the tick box is on the bar's panel");
+    box.checked = true; box.onchange({ target: box });
+    T.ok(T.item("A").showDates, "ticked");
+    T.eq(label("A").textContent, "A  01-Feb-27 – 12-Mar-27", "its dates follow its name");
+    T.eq(label("A").querySelector("tspan").getAttribute("font-weight"), "400", "in lighter type");
+    // several at once
+    selectItems(["A", "B"]); const mx = $("mxDates"); T.ok(mx.indeterminate, "mixed shows as mixed");
+    mx.checked = true; mx.onchange({ target: mx });
+    T.ok(T.item("B").showDates && /20-Apr-27/.test(label("B").textContent), "both show dates");
+    // Excel keeps it
+    const ex = XLSX.utils.sheet_to_json(XLSX.read(await buildExcelBlob().arrayBuffer()).Sheets["Program"]);
+    T.ok(/"showDates":true/.test(ex.find(r => r.ShapeID === "A").More), "the workbook keeps it");
+    T.clean();
   },
   "Timeline down the centre: lanes above and below one band, and they cross over when moved": async () => {
     loadDoc(seedProject(), null);
