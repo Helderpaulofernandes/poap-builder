@@ -868,6 +868,7 @@ function upgradeProject(p) {
   adoptGeometricChildren(p); syncContainers(p);
   // a side-panel bug stored tab names ("Activity", "Progress"…) as label positions; positions are lowercase words
   p.items.forEach(i => { if (i.labelMode && /[^a-z]/.test(i.labelMode)) delete i.labelMode; });
+  p.items.forEach(i => { if (i.showDates) { i.showStart = i.showFinish = true; delete i.showDates; } });   // Show dates became Start / Finish
   if (!p.styles.some(s => s.behaviour === "Curtain")) p.styles.push(...curtainDefaults().filter(c => !p.styles.some(s => s.name === c.name)));
   p.page = { size: "A3", orient: "landscape", margin: 7, rowH: 26, fill: true, ...(p.page || {}) };
   p.view = { zoom: 3, ...(p.view || {}) }; if (!p.view.mode) p.view.mode = "page-width";
@@ -1962,9 +1963,13 @@ const MS_LABEL_MODES = LABEL_MODES.filter(([k]) => !["inside", "upright"].includ
 const msLabelW = it => inlineMsDate() ? textW(it.name, 9, 500) + textW("  " + fmt(it.start), 8.5, 400) : Math.max(textW(it.name, 9, 500), textW(fmt(it.start), 8.5, 400));
 const CAPTION_FONT = 6.6, STAGE_FONT = 7.6;   // captions under possession tiles; stage names inside umbrella rows
 const ABOVE_FONT = 7.5;
-/* a bar with Show dates ticked: its dates after its name, in lighter type, as a milestone shows its date */
-const barDates = i => i.showDates ? fmt(i.start) + (i.end !== i.start ? " – " + fmt(i.end) : "") : "";
-const barLabelW = (i, fs = 9, fw = 500) => textW(i.name, fs, fw) + (i.showDates ? textW("  " + barDates(i), fs - .5, 400) : 0);
+/* a bar with Show start and/or Show finish ticked (under its dates): those dates after its name, in lighter type, as a
+   milestone shows its date. showDates (both) is from before the two were separate. */
+const barDates = i => {
+  const s = i.showStart || i.showDates, f = i.showFinish || i.showDates;
+  return s && f ? fmt(i.start) + (i.end !== i.start ? " – " + fmt(i.end) : "") : s ? fmt(i.start) : f ? fmt(i.end) : "";
+};
+const barLabelW = (i, fs = 9, fw = 500) => { const d = barDates(i); return textW(i.name, fs, fw) + (d ? textW("  " + d, fs - .5, 400) : 0); };
 function barLabelText(grp, attrs, it) {
   const t = el("text", attrs, grp, it.name), d = barDates(it);
   if (d) el("tspan", { "font-weight": 400, "font-size": (+attrs["font-size"] || 9) - .5 }, t, "  " + d);
@@ -2063,7 +2068,7 @@ function planLabels(L) {
       if (mode === "left") take(occ, i.row, x1 - 5 - tw, x1);
       if (mode === "above") take(aboveOcc, i.row, x1, x1 + aw);
       const plan = { mode, auto: !i.labelMode || i.labelMode === "auto" };
-      if (mode === "key") { plan.n = keyList.length + 1; keyList.push({ n: plan.n, name: i.showDates ? `${i.name} (${barDates(i)})` : i.name }); }
+      if (mode === "key") { plan.n = keyList.length + 1; keyList.push({ n: plan.n, name: barDates(i) ? `${i.name} (${barDates(i)})` : i.name }); }
       out.set(i.id, plan);
     }
     // captions: left to right on each row, on the first of two levels with room, else left off (the tile keeps its tooltip)
@@ -3135,7 +3140,8 @@ function renderMultiSide(side) {
       ${bars.length ? `<div class="f"><label for="mxStyle">Bar type</label><select id="mxStyle"><option value="">(as they are)</option>${P.styles.filter(s => s.behaviour === "Stretch" && !/^container/.test(s.shape)).map(s => `<option value="${esc(s.name)}">${esc(s.notes || s.name)}</option>`).join("")}</select></div>` : ""}
     </div>
     ${bars.length || umbs.length || mss.length ? `<div class="f"><label>Labels</label><div class="seg" role="group" aria-label="Label position">${LABEL_MODES.map(([v, n]) => `<button type="button" data-mxlabel="${v}">${n}</button>`).join("")}</div></div>` : ""}
-    ${bars.length ? `<label class="check"><input type="checkbox" id="mxDates" ${bars.every(b => b.showDates) ? "checked" : ""}> Show the bars' dates after their names</label>` : ""}
+    ${bars.length ? `<div class="f"><label>Show on sheet, after the names</label><div style="display:flex;gap:14px">
+      <label class="check"><input type="checkbox" id="mxShowS"> Start</label><label class="check"><input type="checkbox" id="mxShowF"> Finish</label></div></div>` : ""}
     <div class="row2">
       <div class="f"><label for="mxFill">Fill</label><input id="mxFill" type="color" value="${safeCol(itemColours(its[0], P.lanes.find(l => l.id === its[0].lane)).fill)}"></div>
       <div class="f"><label>&nbsp;</label><button class="btn" id="mxReset" title="Back to the lane and type colours">Default colours</button></div>
@@ -3170,8 +3176,15 @@ function renderMultiSide(side) {
     if (umb && !UMB_MODES.some(([k]) => k === v)) return;   // below / upright don't apply to an umbrella's title
     if (v === "auto") delete x.labelMode; else x.labelMode = v;
   }));
-  if ($("mxDates")) { $("mxDates").indeterminate = bars.some(b => b.showDates) && !bars.every(b => b.showDates);
-    $("mxDates").onchange = e => each(x => { if (!bars.some(b => b.id === x.id)) return; if (e.target.checked) x.showDates = true; else delete x.showDates; }); }
+  for (const [id, k] of [["mxShowS", "showStart"], ["mxShowF", "showFinish"]]) if ($(id)) {
+    const on = b => b[k] || b.showDates, box = $(id);
+    box.checked = bars.every(on); box.indeterminate = bars.some(on) && !bars.every(on);
+    box.onchange = e => each(x => {
+      if (!bars.some(b => b.id === x.id)) return;
+      if (x.showDates) { x.showStart = x.showFinish = true; delete x.showDates; }
+      if (e.target.checked) x[k] = true; else delete x[k];
+    });
+  }
   $("mxFill").onchange = e => each(x => { x.fill = e.target.value.toUpperCase(); });
   $("mxReset").onclick = () => each(x => { x.fill = ""; x.stroke = ""; });
   $("mxPct").onchange = e => { const v = Math.max(0, Math.min(100, Math.round(+e.target.value || 0))); each(x => { if (!tracked(x)) return; if (v) x.pct = v; else delete x.pct; if (v >= 100) x.status = "Complete"; else if (x.status === "Complete") x.status = "Active"; }); };
@@ -3209,6 +3222,10 @@ function renderSideInner() {
         <div class="f"><label for="iStart">${ms ? "Date" : "Start"}</label><input id="iStart" type="date" value="${esc(cur.start)}"></div>
         ${ms ? "" : `<div class="f"><label for="iEnd">Finish</label><input id="iEnd" type="date" value="${esc(cur.end)}"></div>`}
       </div>
+      ${ms || isContainer(P, cur) ? "" : `<div class="row2">
+        <label class="check"><input type="checkbox" id="iShowS" ${cur.showStart || cur.showDates ? "checked" : ""}> Show on sheet</label>
+        <label class="check"><input type="checkbox" id="iShowF" ${cur.showFinish || cur.showDates ? "checked" : ""}> Show on sheet</label>
+      </div>`}
       ${ms ? "" : `<p class="note">${dur} calendar days</p>`}
       <div class="row2">
         <div class="f"><label for="iStyle">Style</label><select id="iStyle">${P.styles.filter(s => s.behaviour !== "Curtain").map(s => `<option value="${esc(s.name)}" ${s.name === cur.style ? "selected" : ""}>${esc(s.notes || s.name)}</option>`).join("")}</select></div>
@@ -3786,13 +3803,15 @@ function itemExtras(cur) {
   }
   const plan = LAY?.labels?.get(cur.id), mode = cur.labelMode || "auto";
   return `${groupPick}<div class="f"><label>Label</label><div class="seg" role="group" aria-label="Label position">${LABEL_MODES.map(([v, n]) => `<button type="button" data-label="${v}" aria-pressed="${mode === v}">${n}</button>`).join("")}</div></div>
-    <label class="check"><input type="checkbox" id="iDates" ${cur.showDates ? "checked" : ""}> Show dates after the name</label>
     ${mode === "auto" && plan ? `<p class="note">Auto puts it ${{ inside: "inside the bar", right: "to the right of the bar", left: "to the left of the bar", above: "above the bar", key: `as no. ${plan.n}, listed in the key at the bottom of the page` }[plan.mode] || "beside the bar"}.</p>` : ""}`;
 }
 function bindItemExtras(cur) {
   const upd = f => commit(p => f(p.items.find(i => i.id === cur.id)), true);
   $("side").querySelectorAll("button[data-label]").forEach(b => b.onclick = () => upd(x => { if (b.dataset.label === "auto") delete x.labelMode; else x.labelMode = b.dataset.label; }));
-  if ($("iDates")) $("iDates").onchange = e => upd(x => { if (e.target.checked) x.showDates = true; else delete x.showDates; });
+  for (const [id, k] of [["iShowS", "showStart"], ["iShowF", "showFinish"]]) if ($(id)) $(id).onchange = e => upd(x => {
+    if (x.showDates) { x.showStart = x.showFinish = true; delete x.showDates; }
+    if (e.target.checked) x[k] = true; else delete x[k];
+  });
   if ($("iParent")) $("iParent").onchange = e => upd(x => {
     const g = P.items.find(i => i.id === e.target.value);
     if (isContainer(P, x)) {   // an umbrella: into the bottom of the box, its stages along with it (the box grows to fit)
