@@ -33,6 +33,9 @@
 /* Each test is an ordinary function whose source runs inside the app's own page (so it can use P, loadDoc,
    criticalPath… directly). T.ok / T.eq assert; T.mini builds a small programme on one lane. */
 const HELPERS = () => {
+  // the tests never save anything: a file the app would download is noted in SAVED instead, and the file picker is
+  // cancelled, so no "Save as" window opens on the computer running them
+  window.download = (blob, name) => { (window.SAVED = window.SAVED || []).push(name); }; window.showSaveFilePicker = async () => { throw new DOMException("tests never save", "AbortError"); };
   window.T = {
     ok(c, m) { if (!c) throw new Error(m || "assertion failed"); },
     eq(a, b, m) { const A = JSON.stringify(a), B = JSON.stringify(b); if (A !== B) throw new Error(`${m ? m + ": " : ""}expected ${B}, got ${A}`); },
@@ -1329,6 +1332,7 @@ async function openApp(as) {
   await until(() => w.POAP_READY, 4000, "the app to start");
   if (as) await until(() => w.eval("me && me.email") === as, 4000, "sign-in");
   w.eval(`document.querySelectorAll(".startscreen, .modal").forEach(x => x.remove())`);
+  w.eval(`window.download = (blob, name) => { (window.SAVED = window.SAVED || []).push(name); }; window.showSaveFilePicker = async () => { throw new DOMException("tests never save", "AbortError"); };`);   // as in the main window: nothing saved
   return w;
 }
 /* run code inside an app window */
