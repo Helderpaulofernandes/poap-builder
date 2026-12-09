@@ -1196,12 +1196,8 @@ function saveLocalCopy() {
   try { localStorage.setItem(STORE, JSON.stringify(P)); }
   catch (e) { if (!storeWarned) { storeWarned = true; toast("This browser's quick copy is full (large logos?). The work is still kept under Recover earlier work, but Save it to a file to be safe.", 8000); } }
   keepDraft();
-  if (!DOC && !HOST && !nudged) {   // a guest who hasn't saved anywhere: one reminder after a few minutes of work
-    firstTouch = firstTouch || Date.now();
-    if (Date.now() - firstTouch > 5 * 60e3) { nudged = true; toast(`This programme is only kept in this browser. Press Save to keep it in a file${cloudOn() ? ", or sign in to work on it with the team" : ""}.`, 9000); }
-  }
 }
-let storeWarned = false, nudged = false, firstTouch = 0;
+let storeWarned = false;
 
 /* Work kept in this browser: the last 10 programmes worked on here (not team ones, which the server keeps), newest
    first, so work replaced by New or Open, or never saved to a file, can be got back (Start › Recover earlier work).
@@ -6057,7 +6053,7 @@ function loadDoc(project, doc) {
   P = upgradeProject(project); DOC = doc; past = []; future = []; EXTERNAL.length = 0; sel = null; MULTI.clear(); touched = false;
   if (DOC && !DOC.titleKey) DOC.titleKey = fileBase();
   rememberProjectBrand();
-  if (!team) { try { localStorage.setItem(STORE, JSON.stringify(P)); } catch (e) {} rememberFile(); newDraftId(); nudged = false; firstTouch = 0; }
+  if (!team) { try { localStorage.setItem(STORE, JSON.stringify(P)); } catch (e) {} rememberFile(); newDraftId(); }
   render(); renderSide(); showStatus();
 }
 
@@ -6086,7 +6082,7 @@ async function flushSave() {
   return DOC && !isDirty() ? true : saveDoc();
 }
 window.addEventListener("beforeunload", e => {
-  if ((DOC && DOC.kind !== "download" && (isDirty() || saving)) || (!DOC && !CLOUD && touched)) { e.preventDefault(); e.returnValue = ""; }
+  if ((DOC && DOC.kind !== "download" && (isDirty() || saving)) || (HOST && !DOC && touched)) { e.preventDefault(); e.returnValue = ""; }
 });
 
 /* Someone else saved since we last did: offer to combine their version with ours. */
