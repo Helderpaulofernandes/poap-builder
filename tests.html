@@ -1177,6 +1177,12 @@ const TESTS = {
     // PDF: every page
     const r = await buildPdfBlob(); const pdfText = await r.blob.text();
     T.eq((pdfText.match(/\/Type \/Page[^s]/g) || []).length, 3, "the PDF has three pages");
+    // the page name in the title block can be switched off (⋯ menu, for every page)
+    const inTitle = () => [...document.querySelectorAll("#chart text")].some(x => x.textContent.includes("Page 1 (copy)"));
+    T.ok(inTitle(), "the page name is in the title block");
+    openPageMenu(); const box = document.querySelector("#pgInTitle"); box.checked = false; box.onchange({ target: box }); T.clean();
+    T.ok(!inTitle() && P.page.pageNameInTitle === false, "and can be left out");
+    commit(p => { delete p.page.pageNameInTitle; }, true);
     // deleting pages back to one
     commit(p => deletePage(p, cp.id)); commit(p => deletePage(p, pg.id));
     T.ok(!P.pages && P.lanes.length === lanes0 && P.items.length === n0, "back to one page, as it was");

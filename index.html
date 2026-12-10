@@ -658,7 +658,7 @@ function addSubLane(p, laneId) {
    their own (P.view.page, never shared), so switching pages changes nothing for the team. One page: no P.pages. */
 let PAGE_OVER = null;   // a page drawn for a moment (each page of the PDF)
 let REAL_P = null;      // while one page is being drawn, the whole programme (for the page's name)
-const PAGE_NAME = () => { const r = REAL_P || P; return hasPages(r) ? (pageOf(r, curPageId(r)) || {}).name || "" : ""; };
+const PAGE_NAME = () => { const r = REAL_P || P; return hasPages(r) && (r.page || {}).pageNameInTitle !== false ? (pageOf(r, curPageId(r)) || {}).name || "" : ""; };   // ⋯ › Page name in the title block
 const hasPages = p => !!(p && p.pages && p.pages.length > 1);
 const pageIds = p => (p.pages || []).map(g => g.id);
 function curPageId(p = P) {
@@ -757,6 +757,7 @@ function openPageMenu() {
     <div class="body">
       <div class="f"><label for="pgName">Name</label><input id="pgName" value="${esc(pg.name)}"></div>
       <div class="actions"><button class="btn" data-act="left" ${i ? "" : "disabled"}>◀ Move left</button><button class="btn" data-act="right" ${i < P.pages.length - 1 ? "" : "disabled"}>Move right ▶</button><button class="btn" data-act="dup">Duplicate</button></div>
+      <label class="check"><input type="checkbox" id="pgInTitle" ${P.page.pageNameInTitle !== false ? "checked" : ""}> Show page names in the title block (every page)</label>
       <div class="actions"><button class="btn danger" data-act="del">Delete this page${n ? ` and its ${n} item${n > 1 ? "s" : ""}` : ""}</button></div>
     </div>
     <footer><span class="spacer" style="flex:1"></span><button class="btn primary" data-act="close">Done</button></footer>`, {
@@ -768,6 +769,7 @@ function openPageMenu() {
   const name = m.querySelector("#pgName");
   name.onchange = () => commit(p => { const g = pageOf(p, pid); if (g) g.name = name.value.trim() || g.name; }, true);
   name.onkeydown = e => { if (e.key === "Enter") { name.onchange(); m.remove(); } };
+  m.querySelector("#pgInTitle").onchange = e => commit(p => { if (e.target.checked) delete p.page.pageNameInTitle; else p.page.pageNameInTitle = false; }, true);
   setTimeout(() => { name.focus(); name.select(); }, 0);
 }
 function showPage(pid) { P.view = { ...(P.view || {}), page: pid }; sel = null; MULTI.clear(); try { localStorage.setItem(STORE, JSON.stringify(P)); } catch (e) {} render(); renderSide(); }
